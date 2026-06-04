@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Upload, Sparkles, Search, Download, Filter } from 'lucide-react'
+import { Plus, Upload, Sparkles, Search, Download } from 'lucide-react'
 import api from '../api'
 import { Candidate, STAGES, SOURCES, stageColor, stageLabel } from '../types'
 import { Modal, PageHeader } from '../components/ui'
@@ -16,23 +16,47 @@ interface Paginated {
 const emptyForm = {
   full_name: '', phone: '', email: '', city: '', department: '',
   position: '', source: 'hh.kz', stage: 'new', resume_text: '', resume_url: '',
+  age: '', telegram: '',
 }
 
 export default function Candidates() {
   const { user } = useAuth()
   const [page, setPage] = useState<Paginated | null>(null)
-  const [filters, setFilters] = useState({ search: '', stage: '', source: '', city: '', recruiter_id: '' })
+  const [filters, setFilters] = useState({ search: '', stage: '', source: '', city: '', organization: '', recruiter_id: '' })
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [analyzing, setAnalyzing] = useState(false)
   const [pageNum, setPageNum] = useState(1)
   const [recruiters, setRecruiters] = useState<{ id: number; name: string }[]>([])
   const [showAdd, setShowAdd] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [form, setForm] = useState(emptyForm)
   const [loading, setLoading] = useState(false)
+  const [pdfLoading, setPdfLoading] = useState(false)
+
+  const handlePdfUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setPdfLoading(true)
+    const reader = new FileReader()
+    reader.onload = async () => {
+      try {
+        const base64 = (reader.result as string).split(',')[1]
+        const res = await api.post<{ text: string }>('/parse-pdf', { pdf_base64: base64 })
+        setForm((f) => ({ ...f, resume_text: res.data.text }))
+      } catch {
+        alert('Не удалось извлечь текст из PDF')
+      } finally {
+        setPdfLoading(false)
+        e.target.value = ''
+      }
+    }
+    reader.readAsDataURL(file)
+  }
 
   const load = () => {
     const params: any = { page: pageNum, per_page: 20 }
     Object.entries(filters).forEach(([k, v]) => v && (params[k] = v))
-    api.get<Paginated>('/candidates', { params }).then((r) => setPage(r.data))
+    api.get<Paginated>('/candidates', { params }).then((r) => { setPage(r.data); setSelectedIds([]) })
   }
 
   useEffect(load, [pageNum, filters])
@@ -76,6 +100,28 @@ export default function Candidates() {
     load()
   }
 
+  const analyzeSelected = async () => {
+    if (selectedIds.length === 0) return
+    if (!confirm(`Запустить ИИ-анализ ${selectedIds.length} выбранных кандидатов?`)) return
+    setAnalyzing(true)
+    try {
+      const r = await api.post('/candidates/analyze-selected', { ids: selectedIds })
+      alert(r.data.message)
+      load()
+    } finally {
+      setAnalyzing(false)
+    }
+  }
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])
+  }
+
+  const toggleAll = () => {
+    const ids = page?.data.map((c) => c.id) ?? []
+    setSelectedIds((prev) => ids.every((id) => prev.includes(id)) ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])])
+  }
+
   return (
     <div>
       <PageHeader
@@ -83,10 +129,15 @@ export default function Candidates() {
         subtitle={page ? `Всего: ${page.total}` : ''}
         action={
           <div className="flex flex-wrap gap-2">
+            {selectedIds.length > 0 && (
+              <button className="btn-primary" disabled={analyzing} onClick={analyzeSelected}>
+                <Sparkles size={16} /> {analyzing ? 'Анализ...' : `ИИ-анализ (${selectedIds.length})`}
+              </button>
+            )}
             <button className="btn-outline" onClick={exportCsv}><Download size={16} /> CSV</button>
             <button className="btn-outline" onClick={() => setShowImport(true)}><Upload size={16} /> Импорт</button>
             <div className="relative group">
-              <button className="btn-outline"><Sparkles size={16} /> ИИ-анализ</button>
+              <button className="btn-outline"><Sparkles size={16} /> ИИ-анализ всех</button>
               <div className="absolute right-0 z-10 mt-1 hidden w-48 card p-1 group-hover:block">
                 {[50, 100, 200].map((n) => (
                   <button key={n} className="block w-full rounded px-3 py-1.5 text-left text-sm hover:bg-slate-50" onClick={() => analyzeBatch(n)}>
@@ -120,6 +171,7 @@ export default function Candidates() {
             {SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
           <input className="input w-32" placeholder="Город" value={filters.city} onChange={(e) => { setFilters({ ...filters, city: e.target.value }); setPageNum(1) }} />
+          <input className="input w-36" placeholder="Организация" value={filters.organization} onChange={(e) => { setFilters({ ...filters, organization: e.target.value }); setPageNum(1) }} />
           {user?.role === 'admin' && (
             <select className="input w-auto" value={filters.recruiter_id} onChange={(e) => { setFilters({ ...filters, recruiter_id: e.target.value }); setPageNum(1) }}>
               <option value="">Все рекрутеры</option>
@@ -134,6 +186,14 @@ export default function Candidates() {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase text-slate-400">
               <tr>
+                <th className="px-3 py-3">
+                  <input
+                    type="checkbox"
+                    className="rounded border-slate-300"
+                    checked={(page?.data.length ?? 0) > 0 && (page?.data ?? []).every((c) => selectedIds.includes(c.id))}
+                    onChange={toggleAll}
+                  />
+                </th>
                 <th className="px-4 py-3 font-medium">ФИО</th>
                 <th className="px-4 py-3 font-medium">Контакт</th>
                 <th className="px-4 py-3 font-medium">Город</th>
@@ -146,7 +206,15 @@ export default function Candidates() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {page?.data.map((c) => (
-                <tr key={c.id} className="hover:bg-slate-50">
+                <tr key={c.id} className={`hover:bg-slate-50 ${selectedIds.includes(c.id) ? 'bg-brand-50' : ''}`}>
+                  <td className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      className="rounded border-slate-300"
+                      checked={selectedIds.includes(c.id)}
+                      onChange={() => toggleSelect(c.id)}
+                    />
+                  </td>
                   <td className="px-4 py-3">
                     <Link to={`/candidates/${c.id}`} className="font-medium text-slate-800 hover:text-brand-600">{c.full_name}</Link>
                   </td>
@@ -172,7 +240,7 @@ export default function Candidates() {
                 </tr>
               ))}
               {page?.data.length === 0 && (
-                <tr><td colSpan={8} className="px-4 py-10 text-center text-slate-400">Кандидаты не найдены</td></tr>
+                <tr><td colSpan={9} className="px-4 py-10 text-center text-slate-400">Кандидаты не найдены</td></tr>
               )}
             </tbody>
           </table>
@@ -198,7 +266,18 @@ export default function Candidates() {
           <div><label className="label">Подразделение</label><input className="input" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} /></div>
           <div><label className="label">Должность *</label><input className="input" value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} /></div>
           <div><label className="label">Источник</label><select className="input" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>{SOURCES.map((s) => <option key={s}>{s}</option>)}</select></div>
-          <div className="sm:col-span-2"><label className="label">Текст резюме (для ИИ-анализа)</label><textarea className="input h-24" value={form.resume_text} onChange={(e) => setForm({ ...form, resume_text: e.target.value })} /></div>
+          <div><label className="label">Возраст</label><input type="number" min={16} max={80} className="input" value={form.age} onChange={(e) => setForm({ ...form, age: e.target.value })} /></div>
+          <div><label className="label">Telegram</label><input className="input" placeholder="@username" value={form.telegram} onChange={(e) => setForm({ ...form, telegram: e.target.value })} /></div>
+          <div className="sm:col-span-2">
+            <div className="flex items-center justify-between mb-1">
+              <label className="label mb-0">Текст резюме (для ИИ-анализа)</label>
+              <label className="btn-outline text-xs cursor-pointer flex items-center gap-1 py-1 px-2">
+                {pdfLoading ? 'Загрузка...' : <><Upload className="w-3 h-3" /> Загрузить PDF</>}
+                <input type="file" accept=".pdf" className="hidden" onChange={handlePdfUpload} disabled={pdfLoading} />
+              </label>
+            </div>
+            <textarea className="input h-24" value={form.resume_text} onChange={(e) => setForm({ ...form, resume_text: e.target.value })} placeholder="Вставьте текст резюме или загрузите PDF выше" />
+          </div>
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <button className="btn-outline" onClick={() => setShowAdd(false)}>Отмена</button>

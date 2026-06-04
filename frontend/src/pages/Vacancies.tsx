@@ -16,7 +16,7 @@ export default function Vacancies() {
   const [departments, setDepartments] = useState<Department[]>([])
   const [showAdd, setShowAdd] = useState(false)
   const [attachFor, setAttachFor] = useState<Vacancy | null>(null)
-  const [form, setForm] = useState({ title: '', city: 'Алматы', position: '', salary_range: '', department_id: '', requirements: '' })
+  const [form, setForm] = useState({ title: '', city: 'Алматы', position: '', salary_range: '', department_id: '', requirements: '', priority: 'medium' })
 
   const load = () => api.get('/vacancies').then((r) => setVacancies(r.data))
   useEffect(() => { load(); api.get('/departments').then((r) => setDepartments(r.data)) }, [])
@@ -24,7 +24,7 @@ export default function Vacancies() {
   const create = async () => {
     await api.post('/vacancies', { ...form, department_id: form.department_id || null })
     setShowAdd(false)
-    setForm({ title: '', city: 'Алматы', position: '', salary_range: '', department_id: '', requirements: '' })
+    setForm({ title: '', city: 'Алматы', position: '', salary_range: '', department_id: '', requirements: '', priority: 'medium' })
     load()
   }
 
@@ -49,7 +49,14 @@ export default function Vacancies() {
             <div key={v.id} className="card p-5">
               <div className="flex items-start justify-between">
                 <h3 className="font-semibold leading-snug">{v.title}</h3>
-                <span className={`badge ${statusBadge[v.status]}`}>{statusLabel[v.status]}</span>
+                <div className="flex flex-col items-end gap-1">
+                  <span className={`badge ${statusBadge[v.status]}`}>{statusLabel[v.status]}</span>
+                  {v.priority && v.priority !== 'medium' && (
+                    <span className={`badge text-[10px] ${{ low: 'bg-slate-100 text-slate-500', high: 'bg-orange-100 text-orange-700', urgent: 'bg-rose-100 text-rose-700' }[v.priority] ?? ''}`}>
+                      {{ low: 'Низкий', high: 'Высокий', urgent: 'Срочно' }[v.priority]}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="mt-2 space-y-1 text-sm text-slate-500">
                 {v.department && <div>{v.department.name}</div>}
@@ -81,6 +88,14 @@ export default function Vacancies() {
           <div><label className="label">Город</label><input className="input" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></div>
           <div><label className="label">Подразделение</label><select className="input" value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}><option value="">—</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
           <div><label className="label">Зарплата</label><input className="input" value={form.salary_range} onChange={(e) => setForm({ ...form, salary_range: e.target.value })} placeholder="500 000 – 700 000 KZT" /></div>
+          <div><label className="label">Приоритет</label>
+            <select className="input" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
+              <option value="low">Низкий</option>
+              <option value="medium">Средний</option>
+              <option value="high">Высокий</option>
+              <option value="urgent">Срочно</option>
+            </select>
+          </div>
           <div className="sm:col-span-2"><label className="label">Требования</label><textarea className="input h-20" value={form.requirements} onChange={(e) => setForm({ ...form, requirements: e.target.value })} /></div>
         </div>
         <div className="mt-4 flex justify-end gap-2">
@@ -99,13 +114,35 @@ function AttachModal({ vacancy, onClose, onDone }: { vacancy: Vacancy; onClose: 
   const [phone, setPhone] = useState('')
   const [resume, setResume] = useState('')
   const [loading, setLoading] = useState(false)
+  const [fileLoading, setFileLoading] = useState(false)
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    const txt = await file.text().catch(() => '')
-    setResume(txt.slice(0, 5000))
     if (!name) setName(file.name.replace(/\.[^.]+$/, ''))
+    if (file.name.toLowerCase().endsWith('.pdf')) {
+      setFileLoading(true)
+      try {
+        const reader = new FileReader()
+        reader.onload = async () => {
+          try {
+            const base64 = (reader.result as string).split(',')[1]
+            const res = await api.post<{ text: string }>('/parse-pdf', { pdf_base64: base64 })
+            setResume(res.data.text.slice(0, 5000))
+          } catch {
+            alert('Не удалось извлечь текст из PDF')
+          } finally {
+            setFileLoading(false)
+          }
+        }
+        reader.readAsDataURL(file)
+      } catch {
+        setFileLoading(false)
+      }
+    } else {
+      const txt = await file.text().catch(() => '')
+      setResume(txt.slice(0, 5000))
+    }
   }
 
   const submit = async () => {
@@ -138,8 +175,8 @@ function AttachModal({ vacancy, onClose, onDone }: { vacancy: Vacancy; onClose: 
         <div><label className="label">Контактный номер</label><input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
       </div>
       <div className="mt-3">
-        <label className="label">Файл резюме (PDF / TXT)</label>
-        <input type="file" accept=".pdf,.txt,.doc,.docx" onChange={onFile} className="block w-full text-sm text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-brand-700" />
+        <label className="label">Файл резюме (PDF / TXT) {fileLoading && <span className="text-brand-500 ml-1">Извлечение текста…</span>}</label>
+        <input type="file" accept=".pdf,.txt,.doc,.docx" onChange={onFile} disabled={fileLoading} className="block w-full text-sm text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-brand-700 disabled:opacity-50" />
       </div>
       <div className="mt-3">
         <label className="label">Текст резюме</label>

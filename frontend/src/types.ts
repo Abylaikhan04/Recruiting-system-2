@@ -36,6 +36,8 @@ export interface Candidate {
   comment?: string
   resume_text?: string
   resume_url?: string
+  age?: number | null
+  telegram?: string | null
   vacancy_id?: number | null
   recruiter_id?: number | null
   recruiter?: { id: number; name: string }
@@ -84,6 +86,7 @@ export interface Vacancy {
   salary_range?: string
   description?: string
   requirements?: string
+  priority?: 'low' | 'medium' | 'high' | 'urgent'
   status: 'open' | 'paused' | 'closed'
   department?: { id: number; name: string }
   recruiter?: { id: number; name: string }

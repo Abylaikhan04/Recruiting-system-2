@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
-  ArrowLeft, Sparkles, Send, FileText, MessageSquare, StickyNote, History, Phone, Mail, MapPin,
+  ArrowLeft, Sparkles, Send, FileText, MessageSquare, StickyNote, History, Phone, Mail, MapPin, Upload,
 } from 'lucide-react'
 import api from '../api'
 import { Candidate, AiAnalysis, STAGES, SOURCES, stageColor, stageLabel } from '../types'
@@ -13,6 +13,28 @@ export default function CandidateDetail() {
   const [c, setC] = useState<Candidate | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
   const [analyzing, setAnalyzing] = useState(false)
+  const [pdfLoading, setPdfLoading] = useState(false)
+
+  const handlePdfUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !c) return
+    setPdfLoading(true)
+    const reader = new FileReader()
+    reader.onload = async () => {
+      try {
+        const base64 = (reader.result as string).split(',')[1]
+        const res = await api.post<{ text: string }>('/parse-pdf', { pdf_base64: base64 })
+        await api.put(`/candidates/${c.id}`, { resume_text: res.data.text })
+        await load()
+      } catch {
+        alert('\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0438\u0437\u0432\u043b\u0435\u0447\u044c \u0442\u0435\u043a\u0441\u0442 \u0438\u0437 PDF')
+      } finally {
+        setPdfLoading(false)
+        e.target.value = ''
+      }
+    }
+    reader.readAsDataURL(file)
+  }
 
   const load = () => api.get<Candidate>(`/candidates/${id}`).then((r) => setC(r.data))
   useEffect(() => { load() }, [id])
@@ -30,6 +52,8 @@ export default function CandidateDetail() {
       await api.post(`/candidates/${c.id}/analyze`)
       await load()
       setTab('ai')
+    } catch (err: any) {
+      alert('Ошибка ИИ-анализа: ' + (err.response?.data?.message || err.message))
     } finally {
       setAnalyzing(false)
     }
@@ -81,6 +105,8 @@ export default function CandidateDetail() {
               <div className="grid grid-cols-2 gap-3">
                 <div><label className="label">Должность</label><input className="input" defaultValue={c.position} onBlur={(e) => e.target.value !== c.position && updateField('position', e.target.value)} /></div>
                 <div><label className="label">Город</label><input className="input" defaultValue={c.city} onBlur={(e) => e.target.value !== c.city && updateField('city', e.target.value)} /></div>
+                <div><label className="label">Возраст</label><input type="number" min={16} max={80} className="input" defaultValue={c.age ?? ''} onBlur={(e) => updateField('age', e.target.value ? parseInt(e.target.value) : null)} /></div>
+                <div><label className="label">Telegram</label><input className="input" placeholder="@username" defaultValue={c.telegram ?? ''} onBlur={(e) => e.target.value !== (c.telegram ?? '') && updateField('telegram', e.target.value || null)} /></div>
               </div>
               <div><label className="label">Источник</label><select className="input" value={c.source ?? ''} onChange={(e) => updateField('source', e.target.value)}><option value="">—</option>{SOURCES.map((s) => <option key={s}>{s}</option>)}</select></div>
               {c.stage === 'rejected' && (
@@ -121,9 +147,17 @@ export default function CandidateDetail() {
             <div className="p-5">
               {tab === 'overview' && (
                 <div>
-                  <h3 className="mb-2 font-medium">Резюме</h3>
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="font-medium">Резюме</h3>
+                    <label className="btn-outline text-xs cursor-pointer flex items-center gap-1 py-1 px-2">
+                      {pdfLoading ? 'Загрузка...' : <><Upload className="w-3 h-3" /> Загрузить PDF</>}
+                      <input type="file" accept=".pdf" className="hidden" onChange={handlePdfUpload} disabled={pdfLoading} />
+                    </label>
+                  </div>
                   <div className="whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
-                    {c.resume_text || 'Текст резюме не добавлен.'}
+                    {c.resume_text?.startsWith('%PDF')
+                      ? <span className="text-amber-600">⚠️ Обнаружен бинарный PDF. Нажмите «Загрузить PDF» выше, чтобы извлечь текст.</span>
+                      : (c.resume_text || 'Текст резюме не добавлен.')}
                   </div>
                   {c.resume_url && <a href={c.resume_url} target="_blank" className="mt-3 inline-block text-sm text-brand-600 hover:underline">Открыть оригинал резюме →</a>}
                   <div className="mt-4">

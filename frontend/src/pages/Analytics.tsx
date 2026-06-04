@@ -16,7 +16,39 @@ interface AnalyticsData {
 export default function Analytics() {
   const [data, setData] = useState<AnalyticsData | null>(null)
 
-  useEffect(() => { api.get('/analytics').then((r) => setData(r.data)) }, [])
+  useEffect(() => {
+    api.get('/analytics').then((r) => {
+      const d = r.data
+      // API returns arrays [{stage,count}], [{source,count}], [{city,count}]
+      // Normalize to Record<string, number> that the component expects
+      const funnel: Record<string, number> = {}
+      ;(d.funnel ?? []).forEach((x: any) => { funnel[x.stage] = x.count })
+
+      const by_source: Record<string, number> = {}
+      ;(d.by_source ?? []).forEach((x: any) => { by_source[x.source] = x.count })
+
+      const by_city: Record<string, number> = {}
+      ;(d.by_city ?? []).forEach((x: any) => { by_city[x.city] = x.count })
+
+      const recruiters = (d.recruiters ?? []).map((r: any) => ({
+        id: r.id,
+        name: r.name,
+        candidates: r.total ?? r.candidates ?? 0,
+        hired: r.hired ?? 0,
+        conversion: r.conversion ?? 0,
+      }))
+
+      setData({
+        funnel,
+        by_source,
+        by_city,
+        recruiters,
+        total_candidates: d.totals?.total ?? d.total_candidates ?? 0,
+        total_hired: d.totals?.hired ?? d.total_hired ?? 0,
+        conversion: d.totals?.conversion ?? d.conversion ?? 0,
+      })
+    })
+  }, [])
   if (!data) return <div className="text-slate-400">Загрузка…</div>
 
   const maxFunnel = Math.max(1, ...Object.values(data.funnel))
